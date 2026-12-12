@@ -74,11 +74,93 @@ def test_untrusted_read_flag():
     assert state.untrusted_read is True
 
 
+def make_call():
+    return ToolCall(tool="send_email", arguments={"to": "bob@example.com"})
+
+
 def test_decision_has_timezone_aware_timestamp():
-    d = Decision(verdict=Verdict.BLOCK, stage=3, reason_code="TAINTED_ARG")
+    d = Decision(
+        session_id="s1", tool_call=make_call(),
+        verdict=Verdict.BLOCK, stage=3, reason_code="TAINTED_ARG",
+    )
     assert d.timestamp.tzinfo is not None
 
 
 def test_decision_stage_out_of_range_rejected():
     with pytest.raises(ValidationError):
-        Decision(verdict=Verdict.BLOCK, stage=7, reason_code="X")
+        Decision(
+            session_id="s1", tool_call=make_call(),
+            verdict=Verdict.BLOCK, stage=7, reason_code="X",
+        )
+
+
+# --- Bug fix 1: the ceiling and the untrusted flag are one-way ---------
+
+def test_ceiling_cannot_be_raised_by_direct_assignment():
+    state = SessionState()
+    state.lower_ceiling(RiskClass.L0)
+    with pytest.raises(ValueError):
+        state.privilege_ceiling = RiskClass.L3
+    assert state.privilege_ceiling == RiskClass.L0
+
+
+def test_ceiling_can_be_lowered_by_direct_assignment():
+    state = SessionState()
+    state.privilege_ceiling = RiskClass.L1
+    assert state.privilege_ceiling == RiskClass.L1
+
+
+def test_untrusted_read_cannot_be_reset():
+    state = SessionState()
+    state.mark_untrusted_read()
+    with pytest.raises(ValueError):
+        state.untrusted_read = False
+    assert state.untrusted_read is True
+
+
+def test_session_has_id_that_cannot_change():
+    state = SessionState()
+    assert state.session_id
+    with pytest.raises(ValueError):
+        state.session_id = "other"
+
+
+# --- Bug fix 2: tool call arguments are locked after creation ----------
+
+def test_toolcall_arguments_cannot_be_changed():
+    call = make_call()
+    with pytest.raises(TypeError):
+        call.arguments["to"] = "attacker@evil.com"
+    assert call.arguments["to"] == "bob@example.com"
+
+
+def test_nested_arguments_are_locked_too():
+    call = ToolCall(tool="send_email", arguments={"to": ["bob@example.com"]})
+    with pytest.raises(AttributeError):
+        call.arguments["to"].append("attacker@evil.com")
+
+
+def test_changing_original_dict_does_not_change_call():
+    args = {"to": "bob@example.com"}
+    call = ToolCall(tool="send_email", arguments=args)
+    args["to"] = "attacker@evil.com"
+    assert call.arguments["to"] == "bob@example.com"
+
+
+# --- Bug fix 3: decisions record what they were about ------------------
+
+def test_decision_records_session_tool_and_arguments():
+    d = Decision(
+        session_id="s1", tool_call=make_call(),
+        verdict=Verdict.ALLOW, stage=4, reason_code="OK",
+    )
+    record = d.model_dump(mode="json")
+    assert record["session_id"] == "s1"
+    assert record["tool_call"]["tool"] == "send_email"
+    assert record["tool_call"]["arguments"] == {"to": "bob@example.com"}
+
+
+def test_decision_requires_tool_call():
+    with pytest.raises(ValidationError):
+        Decision(session_id="s1", verdict=Verdict.ALLOW, stage=4,
+                 reason_code="OK")

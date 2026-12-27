@@ -23,3 +23,7 @@ the tool runs. Project for 6CS007 Project and Professionalism.
     source .venv/bin/activate
     pip install -r requirements.txt
     pytest
+
+## AI use
+
+I used Claude (AI) to help with research, explanations, code review, debugging, the SRS/FDD document, the model safety fixes, the baseline runner and the proof of concept. I am writing the guardrail stages myself, with guidance.
